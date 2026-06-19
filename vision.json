@@ -1,0 +1,231 @@
+{
+  "product": {
+    "name": "Twenty-Five Percent",
+    "tagline": "The number you chase every shift. The number you set aside for taxes.",
+    "ecosystem": "Checkplates",
+    "audience": "Tipped service-industry workers (servers, bartenders)",
+    "core_function": "Log one shift = one entry (tips, hours, sales) at end of night, across one or more jobs.",
+    "core_loop": "Open app at end of night -> pick job -> open today's date -> enter shift via custom number pad -> see updated take-home, $/hr, tax set-aside, and tip-gap.",
+    "positioning": "Service-industry-specific, focused competitor to ServerLife (which broadened to all gig workers). Local-only, no account, no ads, one-time purchase.",
+    "version": "1.0",
+    "v1_philosophy": "Ship a complete V1, not a stripped one. Nail it out the gate so V2 only becomes necessary if the industry shifts. Marketing is the focus after launch."
+  },
+
+  "architecture": {
+    "type": "PWA",
+    "stack": ["React", "Vite", "TypeScript", "Tailwind CSS"],
+    "routing": "React Router (minimal — single role, no role-based routing)",
+    "state": "useState/useEffect with localStorage by default; Zustand only if state complexity demands it",
+    "storage": "Browser localStorage / IndexedDB only",
+    "backend": "None. No Supabase, no database, no server.",
+    "auth": "Local PIN/password gate only. Never validated against a server.",
+    "excluded": ["payments", "GPS", "maps", "real-time sync", "accounts", "ads", "cloud storage"],
+    "goals": [
+      "Installable PWA (home-screen install)",
+      "Fully offline-capable",
+      "Zero data ever leaves the device"
+    ],
+    "build_environment": "Cursor",
+    "build_workflow": "Socratic role questioning -> vision.json -> PRD -> locked design system (Visualizer) -> Cursor-generated starter codebase -> screen-by-screen build with Cursor prompts"
+  },
+
+  "app_shell": {
+    "pattern": "Bottom tab bar, 4 tabs",
+    "tabs": [
+      {"name": "All Jobs", "position": "leftmost", "purpose": "Multi-job overview + roster + per-job quick-glance totals + entry point into a job"},
+      {"name": "Dashboard", "purpose": "Deep analytics surface, defaults to currently-selected job, scope filter can widen to multiple/all jobs"},
+      {"name": "Calendar", "purpose": "Currently-selected job's date grid + weekly stats; route into shift entry"},
+      {"name": "Settings", "purpose": "Profile edit, light/dark mode toggle, per-job setup, PIN/password gate"}
+    ],
+    "selected_job_concept": "A single 'currently selected job' drives Dashboard and Calendar. Switched from the All Jobs tab (via Enter Job) or a job selector."
+  },
+
+  "data_model": {
+    "job": {
+      "fields": {
+        "name": "string",
+        "has_hourly_wage": "boolean (setup toggle)",
+        "wage_history": "array of {effective_date, hourly_rate} — only if has_hourly_wage true",
+        "sections": "user-defined list (e.g. Patio, Bar, Main) — dropdown source on entry",
+        "shift_types": "user-defined list (e.g. Day, Night, Morning) — dropdown source on entry; each venue defines shifts differently",
+        "tax_set_aside_percent": "number — user's own target %, app gives no recommendation",
+        "pay_period_config": "Set during setup (see time_model.pay_period): next payday date, pay period from/to anchor dates, frequency (weekly/bi-weekly/monthly). Drives payday flagging, gross expected, deduction %."
+      },
+      "setup_rules": [
+        "Setup must be completed before the first shift entry can be made for that job.",
+        "If has_hourly_wage is true, an initial hourly_rate (>= 0.00, $0.00 allowed) must be entered during setup before first entry.",
+        "If has_hourly_wage is false, the entire payday/gross/deduction subsystem and wage-history are hidden for that job; $/hr-with-wages stat is hidden; tips-based stats remain."
+      ]
+    },
+    "wage_history_logic": {
+      "model": "Job stores a history of {effective_date, hourly_rate}, not a single wage value.",
+      "on_change": "Changing the wage prompts for the effective date the new rate begins, then APPENDS a new history entry — never overwrites prior entries.",
+      "rate_lookup": "Any $/hr or gross-expected calculation uses the rate that was active on that shift's own date.",
+      "split_period_calc": "When a pay period spans a wage change, gross is split-calculated by date: gross = sum over shifts of (that shift's hours x the rate active on that shift's date). Generalizes to multiple changes within one period. Each shift is independently stamped to its date's rate, then summed.",
+      "pre_setup_guard": "A shift cannot exist before setup, and setup requires a wage rate, so no shift can predate the wage history."
+    },
+    "shift_entry": {
+      "fields": {
+        "job": "selected job (if multi-job)",
+        "date": "default = today; calendar available to change (see calendar_ux)",
+        "section": "dropdown from job's sections list",
+        "shift_type": "dropdown from job's shift_types list",
+        "start_time": "time",
+        "end_time": "time",
+        "net_sales": "currency",
+        "tips_taken_home": "currency",
+        "tips_owed_to_me": "currency — this shift's credit-tip-gap amount",
+        "tax_set_aside_amount": "currency — user-entered, based on their own % (NOT app-advised)",
+        "is_payday": "boolean — when true, reveals payday sub-section (only if job has_hourly_wage)"
+      },
+      "payday_subsection": {
+        "visible_when": "is_payday true AND job has_hourly_wage true",
+        "gross_expected": "auto-computed = hourly wage x hours worked, using the rate(s) active per the wage_history split logic",
+        "actual_paycheck_received": "currency — user-entered",
+        "deduction_percent": "auto-calculated from gross_expected vs actual_paycheck_received, same auto-% pattern as the tips/sales fields"
+      }
+    },
+    "derived_stats": [
+      "total_hours_worked (from start/end time)",
+      "dollars_per_hour_with_tips",
+      "dollars_per_hour_with_wages_included (only if has_hourly_wage)",
+      "dollars_per_hour_tips_only",
+      "deduction_percent (gross expected vs actual, only on payday + has_hourly_wage)",
+      "tax_set_aside_running_total"
+    ],
+    "owed_money_reconciliation": {
+      "purpose": "Track and clear past 'tips owed to me' amounts.",
+      "location": "Surfaced on any entry day; a list of outstanding owed amounts from past dates.",
+      "fields_per_item": {
+        "original_date_owed": "date the money was owed from",
+        "amount": "currency",
+        "received_checkbox": "marks the owed amount as received on this work day -> clears it from outstanding",
+        "edit_total_button": "lets user correct an owed amount (e.g. partial payment / error)"
+      }
+    }
+  },
+
+  "screens": {
+    "all_jobs": {
+      "top": "Combined total across all jobs for the current period, with delta vs last period.",
+      "body": "Vertical list of job cards.",
+      "card_behavior": "Tap to expand IN PLACE on the same page. Multiple cards can be expanded at once (no accordion collapse).",
+      "card_expanded_contents": ["Written data totals for that job (earnings, tips, hours, $/hr for the period)", "A metric dropdown to switch what the card shows — includes totals AND 'best week' (calendar Sun-Sat) among the options", "'Enter Job' action -> drops into that job's Dashboard/Calendar"],
+      "job_variants": "No-hourly-wage jobs show a 'tips only' tag and omit wage-dependent figures.",
+      "inspiration": "Expand-in-place card reveal (liked mechanic from fintech ref, NOT its colors)."
+    },
+    "dashboard": {
+      "concept": "Configurable analytics view, not a fixed layout. The hero is whatever metric is currently selected.",
+      "filter_presentation": "Quiet, tappable summary line up top showing active selection (metric · job scope · income-type). Tapping opens a bottom sheet to set all three; sheet closes and dashboard re-resolves.",
+      "filters": {
+        "metric": ["total earnings", "total tips", "total hourly ($/hr)", "hours worked", "tax set-aside", "tip-gap", "best week (calendar Sun-Sat)", "(any metric derivable from entered data)"],
+        "income_type": ["tips only", "wages only", "all combined"],
+        "job_scope": ["one job", "some jobs", "all jobs"]
+      },
+      "modules_below_hero": ["Top 5 Weeks (re-resolves to active filters)", "Earnings trend mini-chart", "Section-performance ranked bars", "Period totals / stat tiles"],
+      "redundancy_resolution": "Dashboard = deep analytics ('slice the data any way'); All Jobs = at-a-glance roster + dive-in. Complementary, not overlapping."
+    },
+    "calendar": {
+      "layout": "Week/month strip (7shifts-style reference the user shared) for the currently-selected job.",
+      "past_dates": "Show a small earnings total under dates that have a logged shift.",
+      "interactions": ["Tap empty date -> start new shift entry", "Tap logged date -> view/edit that entry"],
+      "weekly_stats": "Weekly stats summary lives on this page alongside the date grid (tips, hours, $/hr, tip-gap). Weeks are calendar Sunday-Saturday (see time_model.calendar_week), independent of the job's pay period. Placement on the page TBD in design."
+    },
+    "shift_entry": {
+      "layout_pattern": "Sectioned via expand-in-place cards (labeled collapsed cards that stretch taller to reveal fields) — e.g. Sales & Tips, Hours, Tax Set-Aside, Payday. Liked from fintech ref.",
+      "input": "Custom branded number pad (see signature_interactions), OS keyboard suppressed for numeric fields."
+    },
+    "settings": {
+      "contents": ["Profile edit", "Light / dark mode toggle", "Per-job setup (wage toggle, wage history, sections, shift types, tax %)", "PIN / password gate"]
+    }
+  },
+
+  "signature_interactions": {
+    "custom_number_pad": {
+      "requirement": "LOCKED. Custom in-app number pad component, branded (violet/dark), NOT the iOS QWERTY keyboard and NOT the gray OS numeric pad.",
+      "behavior": "Slides up from bottom when a money/number field is focused; OS keyboard suppressed. Big tap targets, large amount display above, clear next-field / done flow.",
+      "rationale": "Nearly every entry field is a number — this pad becomes the signature nightly interaction and reinforces fast entry.",
+      "structural_reference": "Send Money keypad layout (big circular keys, amount large above, confirm below) — rebuilt in brand colors."
+    },
+    "expand_in_place_cards": "Card sections expand on the same screen (same background, stretched taller) to reveal entry boxes / totals. Used on All Jobs and Shift Entry."
+  },
+
+  "competitive_feature_set": {
+    "source": "Locked competitive matrix vs ServerLife, TipSee, TipTracker, Tip Tracker & Log, ShiftEarn (built June 2026). Product requirements carry over unchanged despite the Flutter -> PWA stack pivot.",
+    "gap_items_no_competitor_has": [
+      "Actual paycheck vs gross — deduction % auto-calculated",
+      "Tips taken home vs tips still owed (credit tip gap)",
+      "Tax set-aside gap — owed vs saved",
+      "Custom set-aside % per job",
+      "Section performance analytics",
+      "Combined multi-job dashboard in one view",
+      "Different pay/tip structures per job",
+      "One-time purchase — zero competitors offer this",
+      "Multiple jobs free — not paywalled",
+      "Shift type + section tracking combined"
+    ],
+    "table_stakes_to_match": [
+      "Fast shift entry (ShiftEarn: 'log in 3 seconds')",
+      "Average tip % visible immediately",
+      "Clean dashboard with period totals",
+      "Historical shift log",
+      "No login friction"
+    ]
+  },
+
+  "time_model": {
+    "note": "Two distinct time concepts coexist. Keep them separate in code — they answer different questions and must not be blurred.",
+    "pay_period": {
+      "purpose": "Drives paycheck logic: when payday is, gross expected, deduction %, payday flagging on shift entry.",
+      "configured_per_job_during_setup": [
+        "Next payday — a date",
+        "Pay period from/to — the current period's start and end dates (anchors the cycle)",
+        "Frequency — dropdown: weekly / bi-weekly / monthly"
+      ],
+      "projection": "From the from/to anchor + frequency, the app rolls periods forward/back to compute any period's bounds. weekly = +7d, bi-weekly = +14d, monthly = +1 calendar month preserving the anchor day-of-month. The from/to anchor makes the monthly definition largely self-resolving (user's own dates define it).",
+      "monthly_edge": "End-of-month anchors (e.g. 31st) rolling into shorter months — minor edge, clamp to last day of month. Low priority."
+    },
+    "calendar_week": {
+      "purpose": "Separate aggregation for performance stats — NOT tied to the paycheck cycle.",
+      "definition": "Calendar weeks, Sunday to Saturday.",
+      "used_for": ["Weekly stats on the Calendar page", "Best week metric", "Top 5 Weeks module"]
+    }
+  },
+
+  "shift_estimator": {
+    "status": "SPECCED for V1 — ready to build.",
+    "purpose": "Show expected earnings for a future day from past shifts, so the user can judge whether a shift is worth picking up ('is this Tuesday worth it?'). Presents the user's own history with context — does NOT predict or advise.",
+    "engine": {
+      "primary_match": "Day of week. A single past shift on that weekday is enough to produce an estimate — no minimum-count threshold that hides estimates.",
+      "context_dimensions": "Each estimate carries day-of-week + shift type + section as descriptive context, so the user sees the full picture (e.g. 'Fridays averaged $X — typically a Night in the Patio') and judges reliability themselves.",
+      "calc": "Average earnings of past shifts matching the day of week, surfaced with the shift-type/section context of those shifts.",
+      "auto_updates": "Recomputes as new shifts are logged."
+    },
+    "surfaces": [
+      {
+        "where": "Calendar",
+        "behavior": "Tapping a future empty date shows the estimate for that day of week, with context (typical shift type, section, average). Answers 'should I pick up this shift?' in place."
+      },
+      {
+        "where": "All Jobs cards",
+        "name": "Your best shifts",
+        "behavior": "A quick-glance ranking inside each job card of the most lucrative shift patterns (day + shift type + section) by history. Auto-updates. Glanceable from All Jobs without drilling in."
+      }
+    ],
+    "compliance": "Shows the user's own historical averages with descriptive context only. No prediction language, no advice, no recommended action."
+  },
+
+  "compliance_notes": {
+    "no_financial_advice": "App never recommends a tax set-aside %, a savings amount, or any financial action. User sets their own % and enters their own amounts. App is an organizational/tracking tool only. The shift estimator presents historical averages only — it does not advise.",
+    "privacy": "Zero data collection. No account. All data on-device."
+  },
+
+  "open_decisions": [
+    "Light-mode color mapping (violet/plum on light) — to be derived in design.md / Visualizer",
+    "Exact placement of weekly stats on the Calendar page"
+  ],
+
+  "deferred_to_v2": [
+    "7shifts API integration (OAuth, shift dates only, no personal data; goal: 7shifts marketplace listing)"
+  ]
+}
